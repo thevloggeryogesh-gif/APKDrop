@@ -31,9 +31,14 @@ function retentionData(choice, now) {
   const item = RETENTION[choice] || RETENTION['24h'];
   if (choice === 'permanent') return { retention: choice, expiresAt: null, ttl: null };
   const date = new Date(now);
-  if (item.months) date.setMonth(date.getMonth() + item.months);
-  else if (item.years) date.setFullYear(date.getFullYear() + item.years);
-  else date.setTime(date.getTime() + item.ms);
+  if (item.months || item.years) {
+    const day = date.getUTCDate();
+    date.setUTCDate(1);
+    if (item.months) date.setUTCMonth(date.getUTCMonth() + item.months);
+    else date.setUTCFullYear(date.getUTCFullYear() + item.years);
+    const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    date.setUTCDate(Math.min(day, lastDay));
+  } else date.setTime(date.getTime() + item.ms);
   return { retention: choice, expiresAt: date.toISOString(), ttl: Math.max(60, Math.ceil((date.getTime() - now) / 1000)) };
 }
 async function saveWithRetention(env, key, value, ttl) {
@@ -141,7 +146,7 @@ a{color:inherit;text-decoration:none}.wrap{width:min(1080px,calc(100% - 32px));m
 <div class="features"><div class="feature"><b>Instant share link</b>One unique link per build</div><div class="feature"><b>QR code</b>Easy phone-to-phone sharing</div><div class="feature"><b>No account</b>Upload without signing up</div><div class="feature"><b>Direct APK</b>Download the original file</div></div></div>
 <div class="section-title"><h2>Your recent uploads</h2><button class="mini" id="refresh">Refresh</button></div><div class="panel" id="history"><div class="empty">Your uploads will appear here on this device.</div></div></div>
 <aside class="right"><div class="panel"><h2>Simple app distribution</h2><p class="sub">A lightweight way to share Android test builds.</p><div class="feature"><b>01 · Upload</b>Select your APK file.</div><div class="feature" style="margin-top:9px"><b>02 · Share</b>Copy the link or show its QR code.</div><div class="feature" style="margin-top:9px"><b>03 · Install</b>Open the link on Android and download.</div><div class="hint">Android may ask the recipient to allow installs from their browser. Only install apps from people you trust.</div></div></aside></section></main>
-<main id="install" class="install hidden"><a class="back" href="/">← Back to APKDrop</a><div class="panel"><div class="appmark">A</div><div class="eyebrow">APKDROP SHARE</div><h1 id="appname" style="font-size:26px;letter-spacing:-.8px;margin:9px 0">Loading app…</h1><p class="sub" id="shareinfo">Checking this build</p><div class="file-meta"><span id="filesize">—</span><span id="created">—</span><span id="downloads">— downloads</span></div><a class="btn download" id="download" href="#">↓ Download APK</a><div id="qrbox"><p class="hint">Scan to open this download page on another device</p><img class="qr" id="qr" alt="QR code for APK link"></div><p class="hint">Only download APKs from sources you trust. APKDrop does not verify app safety.</p></div></main>
+<main id="install" class="install hidden"><a class="back" href="/">← Back to APKDrop</a><div class="panel"><div class="appmark">A</div><div class="eyebrow">APKDROP SHARE</div><h1 id="appname" style="font-size:26px;letter-spacing:-.8px;margin:9px 0">Loading app…</h1><p class="sub" id="shareinfo">Checking this build</p><p class="hint" id="appdesc"></p><div class="file-meta"><span id="filesize">—</span><span id="created">—</span><span id="downloads">— downloads</span></div><a class="btn download" id="download" href="#">↓ Download APK</a><div id="qrbox"><p class="hint">Scan to open this download page on another device</p><img class="qr" id="qr" alt="QR code for APK link"></div><p class="hint">Only download APKs from sources you trust. APKDrop does not verify app safety.</p></div></main>
 <footer class="footer">APKDrop · Android build sharing · Choose your own retention</footer></div><div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -211,7 +216,7 @@ function showShare(url,b){
 async function loadInstall(id){
  $('home').classList.add('hidden');$('install').classList.remove('hidden');
  try{const r=await fetch('/api/build/'+encodeURIComponent(id));const d=await r.json();if(!r.ok)throw new Error(d.error||'This link has expired.');
- const b=d.build;$('appname').textContent=b.name;$('shareinfo').textContent='Android application package';$('filesize').textContent=fmt(b.size);$('created').textContent='Uploaded '+niceDate(b.createdAt);$('downloads').textContent=(b.downloads||0)+' downloads';$('download').href='/download/'+encodeURIComponent(id);$('qr').src='https://api.qrserver.com/v1/create-qr-code/?size=180x180&data='+encodeURIComponent(location.href);
+ const b=d.build;$('appname').textContent=b.name;$('shareinfo').textContent='Android application package';$('appdesc').textContent=b.description||'';$('filesize').textContent=fmt(b.size);$('created').textContent='Uploaded '+niceDate(b.createdAt);$('downloads').textContent=(b.downloads||0)+' downloads';$('download').href='/download/'+encodeURIComponent(id);$('qr').src='https://api.qrserver.com/v1/create-qr-code/?size=180x180&data='+encodeURIComponent(location.href);
  }catch(e){$('appname').textContent='Link unavailable';$('shareinfo').textContent=e.message;$('download').classList.add('hidden');$('qrbox').classList.add('hidden')}
 }
 const m=location.pathname.match(/^\/i\/([a-z0-9]+)$/i);if(m)loadInstall(m[1]);else renderHistory();
