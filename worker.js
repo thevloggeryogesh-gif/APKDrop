@@ -74,7 +74,7 @@ async function handleApi(request, env, url) {
   if (request.method === 'PATCH' && buildMatch) {
     const meta = await readMeta(env, buildMatch[1]);
     if (!meta) return json({ error: 'Build not found or expired.' }, 404);
-    const supplied = (request.headers.get('Authorization') || '').replace(/^Bearer\\s+/i, '');
+    const supplied = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
     if (!supplied || await hash(supplied) !== meta.secretHash) return json({ error: 'Edit permission was not accepted.' }, 403);
     let body; try { body = await request.json(); } catch { return json({ error: 'Invalid edit data.' }, 400); }
     if (typeof body.name === 'string') meta.name = safeName(body.name);
@@ -106,8 +106,8 @@ async function handleApi(request, env, url) {
     const data = await env.BUILDS.get('file:' + id, { type: 'arrayBuffer' });
     if (!data) return new Response('This APK file is no longer available.', { status: 404, headers });
     meta.downloads = (meta.downloads || 0) + 1;
-    const remaining = Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000);
-    if (remaining > 60) await env.BUILDS.put('meta:' + id, JSON.stringify(meta), { expirationTtl: remaining });
+    const remaining = meta.expiresAt ? Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000) : null;
+    await saveWithRetention(env, 'meta:' + id, JSON.stringify(meta), remaining > 60 ? remaining : null);
     return new Response(data, {
       headers: {
         ...headers,
