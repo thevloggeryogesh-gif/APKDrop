@@ -98,7 +98,7 @@ async function handleApi(request, env, url) {
   return json({ error: 'Not found' }, 404);
 }
 
-const PAGE = String.raw\`<!doctype html>
+const PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -173,7 +173,7 @@ async function loadInstall(id){
  }catch(e){$('appname').textContent='Link unavailable';$('shareinfo').textContent=e.message;$('download').classList.add('hidden');$('qrbox').classList.add('hidden')}
 }
 const m=location.pathname.match(/^\/i\/([a-z0-9]+)$/i);if(m)loadInstall(m[1]);else renderHistory();
-</script></body></html>\`;
+</script></body></html>`;
 
 export default {
  async fetch(request, env) {
