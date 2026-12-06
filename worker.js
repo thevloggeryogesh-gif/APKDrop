@@ -38,6 +38,7 @@ function publicMeta(meta) {
   };
 }
 async function handleApi(request, env, url) {
+  if (request.method === 'GET' && url.pathname === '/api/health') return json({ok:true,service:'APKDrop',storage:'Cloudflare Workers KV'});
   if (request.method === 'POST' && url.pathname === '/api/upload') {
     let form;
     try { form = await request.formData(); } catch { return json({ error: 'Upload form could not be read.' }, 400); }
@@ -84,8 +85,9 @@ async function handleApi(request, env, url) {
     const data = await env.BUILDS.get('file:' + id, { type: 'arrayBuffer' });
     if (!data) return new Response('This APK file is no longer available.', { status: 404, headers });
     meta.downloads = (meta.downloads || 0) + 1;
-    await env.BUILDS.put('meta:' + id, JSON.stringify(meta), { expirationTtl: TTL });
-    return new Response(data, {
+    const remaining = Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000);
+    if (remaining > 60) await env.BUILDS.put('meta:' + id, JSON.stringify(meta), { expirationTtl: remaining });
+    return new Response(data,
       headers: {
         ...headers,
         'Content-Type': 'application/vnd.android.package-archive',
