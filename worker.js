@@ -89,9 +89,12 @@ async function handleApi(request, env, url) {
       meta.retention = retention.retention; meta.expiresAt = retention.expiresAt;
       await saveWithRetention(env, 'file:' + meta.id, await env.BUILDS.get('file:' + meta.id, { type: 'arrayBuffer' }), retention.ttl);
       await saveWithRetention(env, 'meta:' + meta.id, JSON.stringify(meta), retention.ttl);
+    } else if (!meta.expiresAt) {
+      await saveWithRetention(env, 'meta:' + meta.id, JSON.stringify(meta), null);
     } else {
-      const remaining = meta.expiresAt ? Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000) : null;
-      await saveWithRetention(env, 'meta:' + meta.id, JSON.stringify(meta), remaining > 60 ? remaining : null);
+      const remaining = Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000);
+      if (remaining <= 60) return json({ error: 'This build is about to expire. Choose a new retention period to save edits.' }, 409);
+      await saveWithRetention(env, 'meta:' + meta.id, JSON.stringify(meta), remaining);
     }
     return json({ build: publicMeta(meta) });
   }
@@ -111,8 +114,13 @@ async function handleApi(request, env, url) {
     const data = await env.BUILDS.get('file:' + id, { type: 'arrayBuffer' });
     if (!data) return new Response('This APK file is no longer available.', { status: 404, headers });
     meta.downloads = (meta.downloads || 0) + 1;
-    const remaining = meta.expiresAt ? Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000) : null;
-    await saveWithRetention(env, 'meta:' + id, JSON.stringify(meta), remaining > 60 ? remaining : null);
+    if (!meta.expiresAt) {
+      await saveWithRetention(env, 'meta:' + id, JSON.stringify(meta), null);
+    } else {
+      const remaining = Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000);
+      if (remaining > 60) await saveWithRetention(env, 'meta:' + id, JSON.stringify(meta), remaining);
+      // In the final minute, do not rewrite the key: that would remove its original expiry.
+    }
     return new Response(data, {
       headers: {
         ...headers,
