@@ -1,5 +1,5 @@
 const MAX_FILE = 20 * 1024 * 1024;
-const TTL = 60 * 60 * 24;
+const RETENTION = { '24h': { label: '24 hours', ms: 24*60*60*1000 }, '7d': { label: '7 days', ms: 7*24*60*60*1000 }, '3m': { label: '3 months', months: 3 }, '12y': { label: '12 years', years: 12 }, 'permanent': { label: 'Permanent', ms: null } };
 const headers = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -54,13 +54,9 @@ async function handleApi(request, env, url) {
     const id = makeId();
     const secret = crypto.randomUUID() + crypto.randomUUID();
     const now = Date.now();
-    const meta = {
-      id, name, size: bytes.byteLength, createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + TTL * 1000).toISOString(),
-      downloads: 0, secretHash: await hash(secret)
-    };
-    await env.BUILDS.put('file:' + id, bytes, { expirationTtl: TTL });
-    await env.BUILDS.put('meta:' + id, JSON.stringify(meta), { expirationTtl: TTL });
+    const retention = retentionData(String(form.get('retention') || '24h'), now);
+    const meta = { id, name, description: '', size: bytes.byteLength, createdAt: new Date(now).toISOString(), expiresAt: retention.expiresAt, retention: retention.retention, downloads: 0, secretHash: await hash(secret) };
+    await Promise.all([saveWithRetention(env, 'file:' + id, bytes, retention.ttl), saveWithRetention(env, 'meta:' + id, JSON.stringify(meta), retention.ttl)]);
     return json({ build: publicMeta(meta), secret, shareUrl: new URL('/i/' + id, url.origin).toString() }, 201);
   }
 
@@ -68,6 +64,25 @@ async function handleApi(request, env, url) {
   if (request.method === 'GET' && buildMatch) {
     const meta = await readMeta(env, buildMatch[1]);
     return meta ? json({ build: publicMeta(meta), shareUrl: new URL('/i/' + meta.id, url.origin).toString() }) : json({ error: 'This link has expired or does not exist.' }, 404);
+  }
+  if (request.method === 'PATCH' && buildMatch) {
+    const meta = await readMeta(env, buildMatch[1]);
+    if (!meta) return json({ error: 'Build not found or expired.' }, 404);
+    const supplied = (request.headers.get('Authorization') || '').replace(/^Bearer\\s+/i, '');
+    if (!supplied || await hash(supplied) !== meta.secretHash) return json({ error: 'Edit permission was not accepted.' }, 403);
+    let body; try { body = await request.json(); } catch { return json({ error: 'Invalid edit data.' }, 400); }
+    if (typeof body.name === 'string') meta.name = safeName(body.name);
+    if (typeof body.description === 'string') meta.description = body.description.slice(0, 300);
+    if (body.retention && RETENTION[body.retention]) {
+      const retention = retentionData(body.retention, Date.now());
+      meta.retention = retention.retention; meta.expiresAt = retention.expiresAt;
+      await saveWithRetention(env, 'file:' + meta.id, await env.BUILDS.get('file:' + meta.id, { type: 'arrayBuffer' }), retention.ttl);
+      await saveWithRetention(env, 'meta:' + meta.id, JSON.stringify(meta), retention.ttl);
+    } else {
+      const remaining = meta.expiresAt ? Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000) : null;
+      await saveWithRetention(env, 'meta:' + meta.id, JSON.stringify(meta), remaining > 60 ? remaining : null);
+    }
+    return json({ build: publicMeta(meta) });
   }
   if (request.method === 'DELETE' && buildMatch) {
     const meta = await readMeta(env, buildMatch[1]);
@@ -115,13 +130,13 @@ a{color:inherit;text-decoration:none}.wrap{width:min(1080px,calc(100% - 32px));m
 <body><div class="wrap"><header class="top"><a class="brand" href="/"><span class="logo">A</span>APKDrop</a><span class="pill">FREE • ANDROID APK SHARING</span></header>
 <main id="home"><section class="hero"><div class="eyebrow">BUILD · SHARE · INSTALL</div><h1>Your APKs, <span class="accent">one link away.</span></h1><p>Upload an Android app build and get a private share link in seconds. No tester account required.</p></section>
 <section class="main"><div><div class="panel"><h2>Upload your APK</h2><p class="sub">Choose an .apk file from your phone or computer.</p><input id="file" type="file" accept=".apk,application/vnd.android.package-archive" hidden>
-<div class="drop" id="drop"><div class="upload-icon">↑</div><strong>Drop your APK here</strong><span>or tap to browse files</span><div class="actions" style="justify-content:center"><button class="btn" id="choose">Choose APK</button></div><span style="margin-top:12px">Maximum file size: 20 MB</span></div>
-<div class="status" id="status"></div><div class="upload-progress" id="uploadProgress"><div class="progress-head"><span id="progressLabel">Uploading APK…</span><span id="progressPercent">0%</span></div><div class="progress-track"><div class="progress-fill" id="progressFill"></div></div><div class="progress-foot"><span id="progressBytes">0 B / 0 B</span><span class="speed" id="progressSpeed">0 KB/s</span></div></div><div class="hint">Guest uploads expire automatically after 24 hours. Your share link is unlisted.</div>
+<label for="retention" style="display:block;text-align:left;font-size:12px;color:#b9cde4;margin:0 0 8px">Keep this APK for</label><select id="retention" style="width:100%;padding:12px;margin-bottom:14px;background:#0c1728;color:#eaf3ff;border:1px solid #38516f;border-radius:11px"><option value="24h">24 hours</option><option value="7d">7 days</option><option value="3m">3 months</option><option value="12y">12 years</option><option value="permanent">Permanent (no automatic expiry)</option></select><div class="drop" id="drop"><div class="upload-icon">↑</div><strong>Drop your APK here</strong><span>or tap to browse files</span><div class="actions" style="justify-content:center"><button class="btn" id="choose">Choose APK</button></div><span style="margin-top:12px">Maximum file size: 20 MB</span></div>
+<div class="status" id="status"></div><div class="upload-progress" id="uploadProgress"><div class="progress-head"><span id="progressLabel">Uploading APK…</span><span id="progressPercent">0%</span></div><div class="progress-track"><div class="progress-fill" id="progressFill"></div></div><div class="progress-foot"><span id="progressBytes">0 B / 0 B</span><span class="speed" id="progressSpeed">0 KB/s</span></div></div><div class="hint">Choose how long each APK stays available. Permanent storage has no automatic expiry; free-tier quotas still apply.</div>
 <div class="features"><div class="feature"><b>Instant share link</b>One unique link per build</div><div class="feature"><b>QR code</b>Easy phone-to-phone sharing</div><div class="feature"><b>No account</b>Upload without signing up</div><div class="feature"><b>Direct APK</b>Download the original file</div></div></div>
 <div class="section-title"><h2>Your recent uploads</h2><button class="mini" id="refresh">Refresh</button></div><div class="panel" id="history"><div class="empty">Your uploads will appear here on this device.</div></div></div>
 <aside class="right"><div class="panel"><h2>Simple app distribution</h2><p class="sub">A lightweight way to share Android test builds.</p><div class="feature"><b>01 · Upload</b>Select your APK file.</div><div class="feature" style="margin-top:9px"><b>02 · Share</b>Copy the link or show its QR code.</div><div class="feature" style="margin-top:9px"><b>03 · Install</b>Open the link on Android and download.</div><div class="hint">Android may ask the recipient to allow installs from their browser. Only install apps from people you trust.</div></div></aside></section></main>
 <main id="install" class="install hidden"><a class="back" href="/">← Back to APKDrop</a><div class="panel"><div class="appmark">A</div><div class="eyebrow">APKDROP SHARE</div><h1 id="appname" style="font-size:26px;letter-spacing:-.8px;margin:9px 0">Loading app…</h1><p class="sub" id="shareinfo">Checking this build</p><div class="file-meta"><span id="filesize">—</span><span id="created">—</span><span id="downloads">— downloads</span></div><a class="btn download" id="download" href="#">↓ Download APK</a><div id="qrbox"><p class="hint">Scan to open this download page on another device</p><img class="qr" id="qr" alt="QR code for APK link"></div><p class="hint">Only download APKs from sources you trust. APKDrop does not verify app safety.</p></div></main>
-<footer class="footer">APKDrop · Simple Android build sharing · Guest links expire after 24 hours</footer></div><div class="toast" id="toast"></div>
+<footer class="footer">APKDrop · Android build sharing · Choose your own retention</footer></div><div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=n=>n<1024*1024?(n/1024).toFixed(0)+' KB':(n/1024/1024).toFixed(1)+' MB';
@@ -130,15 +145,15 @@ function toast(t){$('toast').textContent=t;$('toast').style.display='block';setT
 function records(){try{return JSON.parse(localStorage.getItem('apkdrop-builds')||'[]')}catch{return []}}
 function saveRecords(a){localStorage.setItem('apkdrop-builds',JSON.stringify(a.slice(0,30)))}
 function showStatus(msg,bad){$('status').textContent=msg;$('status').className='status'+(bad?' error':'');$('status').style.display='block'}
-function niceDate(s){return new Date(s).toLocaleString()}
+function niceDate(s){return new Date(s).toLocaleString()}\nfunction retentionLabel(v){return ({'24h':'24 hours','7d':'7 days','3m':'3 months','12y':'12 years','permanent':'Permanent'})[v]||'24 hours'}
 async function renderHistory(){
  const box=$('history'),items=records(); if(!items.length){box.innerHTML='<div class="empty">Your uploads will appear here on this device.</div>';return}
  box.innerHTML='';
  for(const item of items){
   const row=document.createElement('div');row.className='build';
   let info={};try{const r=await fetch('/api/build/'+encodeURIComponent(item.id));if(r.ok)info=(await r.json()).build;else throw 0}catch{info={name:item.name,size:item.size,downloads:0,expired:true}}
-  row.innerHTML='<div class="fileicon">APK</div><div class="buildinfo"><b>'+esc(info.name||item.name)+'</b><small>'+(info.expired?'Expired or unavailable':fmt(info.size||item.size)+' · '+(info.downloads||0)+' downloads')+'</small></div><button class="mini copy">Copy</button><button class="mini del">Delete</button>';
-  row.querySelector('.copy').onclick=()=>copy(location.origin+'/i/'+item.id);
+  row.innerHTML='<div class="fileicon">APK</div><div class="buildinfo"><b>'+esc(info.name||item.name)+'</b><small>'+(info.expired?'Expired or unavailable':fmt(info.size||item.size)+' · '+(info.downloads||0)+' downloads · '+retentionLabel(info.retention)+' · '+(info.expiresAt?'Until '+niceDate(info.expiresAt):'No expiry'))+'</small></div><button class="mini edit">Edit</button><button class="mini copy">Copy</button><button class="mini del">Delete</button>';
+  row.querySelector('.edit').onclick=async()=>{const name=prompt('APK display name:',info.name||item.name);if(name===null)return;const description=prompt('Description (optional):',info.description||'');if(description===null)return;const choices=['24h','7d','3m','12y','permanent'];const current=choices.indexOf(info.retention||'24h');const picked=prompt('Retention: 1=24 hours, 2=7 days, 3=3 months, 4=12 years, 5=Permanent',String(current+1));if(picked===null)return;const retention=choices[Number(picked)-1];if(!retention){toast('Invalid retention choice');return}const res=await fetch('/api/build/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json',Authorization:'Bearer '+item.secret},body:JSON.stringify({name,description,retention})});const result=await res.json();if(!res.ok){toast(result.error||'Could not edit');return}item.name=result.build.name;item.retention=result.build.retention;saveRecords(records().map(x=>x.id===item.id?item:x));renderHistory();toast('Build details updated')};\n  row.querySelector('.copy').onclick=()=>copy(location.origin+'/i/'+item.id);
   row.querySelector('.del').onclick=async()=>{if(!confirm('Delete this uploaded APK?'))return;const r=await fetch('/api/build/'+item.id,{method:'DELETE',headers:{Authorization:'Bearer '+item.secret}});if(r.ok){saveRecords(records().filter(x=>x.id!==item.id));renderHistory();toast('Build deleted')}else toast('Could not delete this build')};
   box.appendChild(row);
  }
@@ -174,7 +189,7 @@ async function upload(file){
  $('choose').disabled=true;$('choose').textContent='Uploading…';showStatus('Uploading your APK securely…');
  try{
   const data=await uploadWithProgress(file);
-  const item={id:data.build.id,secret:data.secret,name:data.build.name,size:data.build.size};
+  const item={id:data.build.id,secret:data.secret,name:data.build.name,size:data.build.size,retention:data.build.retention};
   saveRecords([item,...records().filter(x=>x.id!==item.id)]);
   showStatus('Upload complete! Your share link is ready.');await renderHistory();showShare(data.shareUrl,data.build);
  }catch(e){showStatus(e.message||'Upload failed. Please try again.',true);$('progressLabel').textContent='Upload failed';$('progressSpeed').textContent='—'}
@@ -182,7 +197,7 @@ async function upload(file){
 }
 function showShare(url,b){
  const dlg=document.createElement('div');dlg.style.cssText='position:fixed;inset:0;background:#050b15dd;display:grid;place-items:center;padding:18px;z-index:10';
- dlg.innerHTML='<div class="panel" style="width:min(100%,460px);text-align:center"><div class="eyebrow">UPLOAD COMPLETE</div><h2 style="font-size:22px;margin:9px 0">Your link is ready</h2><p class="sub">'+esc(b.name)+' · '+fmt(b.size)+'</p><input readonly value="'+esc(url)+'" style="width:100%;padding:13px;background:#091422;border:1px solid #304965;border-radius:10px;color:#dceeff"><div class="actions" style="justify-content:center"><button class="btn copylink">Copy share link</button><button class="btn secondary openlink">Open page</button></div><p class="hint">This guest link expires in 24 hours.</p><button class="mini close" style="margin-top:8px">Close</button></div>';
+ dlg.innerHTML='<div class="panel" style="width:min(100%,460px);text-align:center"><div class="eyebrow">UPLOAD COMPLETE</div><h2 style="font-size:22px;margin:9px 0">Your link is ready</h2><p class="sub">'+esc(b.name)+' · '+fmt(b.size)+'</p><input readonly value="'+esc(url)+'" style="width:100%;padding:13px;background:#091422;border:1px solid #304965;border-radius:10px;color:#dceeff"><div class="actions" style="justify-content:center"><button class="btn copylink">Copy share link</button><button class="btn secondary openlink">Open page</button></div><p class="hint">Retention: '+retentionLabel(b.retention)+'.</p><button class="mini close" style="margin-top:8px">Close</button></div>';
  dlg.querySelector('.copylink').onclick=()=>copy(url);dlg.querySelector('.openlink').onclick=()=>location.href=url;dlg.querySelector('.close').onclick=()=>dlg.remove();document.body.appendChild(dlg);
 }
 async function loadInstall(id){
