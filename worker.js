@@ -27,15 +27,21 @@ async function readMeta(env, id) {
   const raw = await env.BUILDS.get('meta:' + id);
   return raw ? JSON.parse(raw) : null;
 }
+function retentionData(choice, now) {
+  const item = RETENTION[choice] || RETENTION['24h'];
+  if (choice === 'permanent') return { retention: choice, expiresAt: null, ttl: null };
+  const date = new Date(now);
+  if (item.months) date.setMonth(date.getMonth() + item.months);
+  else if (item.years) date.setFullYear(date.getFullYear() + item.years);
+  else date.setTime(date.getTime() + item.ms);
+  return { retention: choice, expiresAt: date.toISOString(), ttl: Math.max(60, Math.ceil((date.getTime() - now) / 1000)) };
+}
+async function saveWithRetention(env, key, value, ttl) {
+  if (ttl) return env.BUILDS.put(key, value, { expirationTtl: ttl });
+  return env.BUILDS.put(key, value);
+}
 function publicMeta(meta) {
-  return {
-    id: meta.id,
-    name: meta.name,
-    size: meta.size,
-    createdAt: meta.createdAt,
-    downloads: meta.downloads || 0,
-    expiresAt: meta.expiresAt
-  };
+  return { id: meta.id, name: meta.name, description: meta.description || '', size: meta.size, createdAt: meta.createdAt, downloads: meta.downloads || 0, expiresAt: meta.expiresAt || null, retention: meta.retention || '24h' };
 }
 async function handleApi(request, env, url) {
   if (request.method === 'GET' && url.pathname === '/api/health') return json({ok:true,service:'APKDrop',storage:'Cloudflare Workers KV'});
