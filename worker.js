@@ -87,7 +87,7 @@ async function handleApi(request, env, url) {
     meta.downloads = (meta.downloads || 0) + 1;
     const remaining = Math.floor((Date.parse(meta.expiresAt) - Date.now()) / 1000);
     if (remaining > 60) await env.BUILDS.put('meta:' + id, JSON.stringify(meta), { expirationTtl: remaining });
-    return new Response(data,
+    return new Response(data, {
       headers: {
         ...headers,
         'Content-Type': 'application/vnd.android.package-archive',
